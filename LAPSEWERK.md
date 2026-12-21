@@ -1,10 +1,9 @@
 # LightCraft for Lapsewerk
 
 Snapshot of [storytold/lightcraft](https://github.com/storytold/lightcraft) at
-`fdcfc4e5a` (2026-11-22; first snapshot `5194cc20dea06d725079ac162c6912fc1f0d3a78`) (MIT OR Apache-2.0, licences and NOTICE unchanged; upstream `.github/workflows` left out), with additive
-patches used by Lapsewerk. Upstream behaviour is unchanged except where a patch below says so (the camera look
-fit with a lens database's profile, the a6400's matrices for the a6100, a6600 and ZV-E10, and the minifying
-prefilter: an area box instead of Mitchell).
+`db37923ad` (2026-12-21; before that `fdcfc4e5a` of 2026-11-22; first snapshot `5194cc20dea06d725079ac162c6912fc1f0d3a78`) (MIT OR Apache-2.0, licences and NOTICE unchanged; upstream `.github/workflows` left out), with additive
+patches used by Lapsewerk. Upstream behaviour is unchanged except where a patch below says so (the a6400's matrices for
+the a6100, a6600 and ZV-E10, and the minifying prefilter: the area box `Downscale::Area` as the default).
 
 ## Patch: one camera look for a sequence
 
@@ -82,7 +81,7 @@ look tests against five Sony A7 IV raws (`LIGHTCRAFT_CORPUS`: 2 checked pixel-id
 
 `files::load` (`camera_lens`): a lens database's profile (lensfun) is a correction the camera never applied to its
 JPEG; warping the sensor proxy with it before fitting the look misaligned sensor and JPEG (Viltrox 25 mm on an a6400),
-the fit failed and the photo fell back to the darker neutral colour (a city series at dusk: sky 82 instead of 112 of 255). The fit
+the fit failed and the photo fell back to the darker neutral colour (a city series: sky 82 instead of 112 of 255). The fit
 now uses only a correction from the file itself; the rendered picture still gets the profile. Behaviour change
 against upstream: photos with a database profile keep their fitted look.
 
@@ -96,8 +95,8 @@ their white balance reads in Kelvin instead of the relative placeholder. The col
 `geometry::Frame::sample` / `sample_windows` prefilter (area downscale before the bilinear resample) with a tent filter
 instead of Mitchell. Mitchell's negative lobes (about −3 %) in linear light, next to a lamp or a planet fifty times
 brighter than the sky, pushed the neighbours below zero, which clipped to black: dark rings around city lights and
-Jupiter in a night time-lapse (a city at night, 540×960: 204 black pixels in 10 frames; a star field, 320×180: a ring of
-zeros around Jupiter). The tent never goes negative: none left; detail 4 % softer by the mean gradient.
+Jupiter in a night time-lapse (a city series at 540×960: 204 black pixels in 10 frames, a star field at 320×180: a ring of zeros
+around Jupiter). The tent never goes negative: none left; detail 4 % softer by the mean gradient.
 
 ## Patch – minifying prefilter: the area box
 
@@ -115,3 +114,52 @@ prefiltered to twice the output's scale before its bilinear step. That step land
 two prefiltered pixels: with a lens database's correction a city series at 540 × 960 kept 237 of its detail
 (variance of the Laplacian) against 397 uncorrected; now 297, without moiré. A frame shown whole keeps the single
 prefilter (the render goldens are unchanged).
+
+## Update 2026-12-21 – onto upstream `db37923ad`
+
+The patches above were carried onto upstream `main` of 2026-12-21 (process V28 the latest, `LOOK_VERSION` 38).
+
+- One look for a sequence, `RawImage::normalized`, `repair_samples`, the crs crop and masks on a turned raw:
+  unchanged. The look choice now goes through upstream's `fitted` lens (a file's own correction, else a profile
+  chosen by hand in `RawDecode::lens`, else the database's); `camera_look_of` takes the file's or the database's
+  (no `RawDecode`). `starting_colour_fixed`/`starting_colour_unfitted` sit beside upstream's
+  `starting_colour_at_file_gain` and `correspondence_correction`.
+- The camera look fit with only the file's own lens correction: dropped. Upstream now tries a lens database's
+  warp only as a candidate that is kept when it lines up with the camera JPEG better than the uncorrected sensor
+  (geometry-gated, `LOOK_VERSION` 27, `camera_preview::proxy::align_profile_geometry`), and applies only the share
+  of the database's vignetting the JPEG shows (`LOOK_VERSION` 26, `camera_vignetting_amount`). A misaligned warp
+  therefore falls back to the uncorrected pairing, which is what the patch did. Not checked against a lens
+  database here (none installed); a city series (a6400 + Viltrox 25 mm) without one fitted 5 of 5 frames.
+- Same-sensor matrices for the a6100, a6600 and ZV-E10: still needed (upstream lists only Fujifilm bodies), kept.
+- Minifying prefilter: upstream now chooses the filter per render (`RenderRequest::downscale`, `Frame::downscale`):
+  `Downscale::Smooth` (Mitchell) and `Downscale::Sharp` (Lanczos-3, which `Session::export_job` sets, #2970). The
+  area box is a new `Downscale::Area`, the default of `RenderRequest` and `Frame`; `Smooth` and `Sharp` keep
+  upstream's filters. **A caller that renders through `export_job` gets `Sharp` (negative lobes, dark rings next to
+  lights) and sets `job.request.downscale = Downscale::Area` to keep the area box.** The twice-scale prefilter for
+  warped, cropped or turned frames sits on upstream's reduction of the larger axis and its sharp threshold.
+- Upstream `.github/workflows` left out, as before.
+
+Tests (release profile): `lightcraft-raw` 130 unit + all integration tests passed; `lightcraft-pipeline` 550 unit
++ 7 integration passed (V1/V2 render goldens unchanged from the previous snapshot); `lightcraft-engine` lib tests
+`files::`, `sidecar`, `crs`, `camera_preview`, `geometry`, `lightroom_catalog`: 753 passed. Look tests against
+corpus raws (`LIGHTCRAFT_CORPUS`): Sony A7 IV (5 frames), a6400 (5) and A6700 night sky (10): 2 checked
+pixel-identical each, every frame fitted and shared.
+
+## Patch – a given tonal range for Highlights (process V18)
+
+Process V18 makes Highlights act relative to each frame's own tonal range (`docs/hs-range.md`). In a time-lapse with
+moving clouds that range moves from frame to frame, and so does the strength of Highlights: a mountain series with two
+keyframes at Highlights −49 and −79 flickered 0.0199 stops as seen instead of 0.0153 under the previous snapshot (with
+Highlights at 0: 0.0163 against 0.0159).
+
+- `RenderRequest::hs_range: Option<FrameRange>`: a range given with the request, which `plan` takes instead of
+  measuring the frame's own (only where Highlights is in use, as before; `None` measures, the default of
+  `RenderRequest::fit`).
+- `lightcraft_pipeline::frame_hs_range(src, info, settings, request)`: the range a render of these settings measures,
+  on the same 384 px proxy and frame, whatever Highlights is set to (`None` before V18).
+- `RenderJob::with_hs_range` sets the request's range and keys the result apart (never kept as the view preview);
+  `RenderJob::run_measuring_hs_range` runs the job and measures the range on the source it decoded (no second decode).
+
+Lapsewerk measures every frame's range during its measuring pass, evens it over time and gives it back to each render.
+Tests: `tests_window::a_given_highlights_range_replaces_the_measured_one`; `lightcraft-pipeline` 551 unit tests and the
+GPU equivalence test `hs_range_matches` passed (release).
