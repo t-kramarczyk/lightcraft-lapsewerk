@@ -410,6 +410,9 @@ pub struct FinishParams {
     /// Peak linear output relative to SDR white: 1 for SDR renders; `2^max_ev` for an HDR render
     /// ([`OutputDepth::F32Hdr`] with HDR on), which keeps values above 1 instead of clipping them.
     pub peak: f32,
+    /// Lapsewerk patch: [`soft_gamut`] before the gamut map to the output ([`crate::RenderRequest::soft_gamut`];
+    /// not with soft proofing).
+    pub soft_gamut: bool,
 }
 
 pub struct FinishParamsInput<'a> {
@@ -467,6 +470,7 @@ impl FinishParams {
         let rgb_tone = profile_rgb || crate::default_tone::for_source(s, info).is_some();
         FinishParams {
             peak,
+            soft_gamut: false,
             chroma_bound: (s.process.process() >= Process::V28 && !rgb_tone && tone.chroma_lut().iter().any(|&k| k != 1.0))
                 .then(|| ChromaBound::new(&tone)),
             // the channel mixer and the calibration primaries, composed (each only when its section is on)
@@ -776,6 +780,7 @@ pub(crate) fn finish(p: &Prepared, plan: &crate::Plan<'_>, info: &SourceInfo, re
         profile_look_applied: plan.profile_look_applied,
     });
     fp.proof = proof.map(|pr| pr.params(space));
+    fp.soft_gamut = req.soft_gamut;
     if let Some(d) = display {
         fp.for_display(d, proof);
     }
@@ -813,6 +818,7 @@ pub(crate) fn finish_deep(p: &Prepared, plan: &crate::Plan<'_>, info: &SourceInf
         profile_look_applied: plan.profile_look_applied,
     });
     fp.proof = proof.map(|pr| pr.params(space));
+    fp.soft_gamut = req.soft_gamut;
     let trc = fp.out_trc;
     let samples = match depth {
         OutputDepth::F32Linear => {
@@ -1001,6 +1007,10 @@ fn finish_pixels<const GLOBAL_ONLY: bool, T: Copy + Default + Send>(
                 }
                 None => mul3(to_out, d),
             };
+            // (Lapsewerk patch: saturated colours eased into the gamut first)
+            if fp.soft_gamut && fp.proof.is_none() {
+                r = soft_gamut(r, *out_luma, peak);
+            }
             let (mapped, t) = gamut_map_to(r, *out_luma, peak);
             if fp.proof.as_ref().is_some_and(|pp| pp.display_warning) && warn.is_none() && out_of_gamut(r, t) {
                 warn = Some(crate::output::PROOF_DISPLAY_WARNING);
@@ -1451,6 +1461,48 @@ fn local_tone_delta(
 
 /// For the gamut warnings: `r` needed desaturating by `t` to fit, and isn't simply a neutral
 /// beyond white or below black (that's clipping, which the clipping warnings show).
+/// Lapsewerk patch, [`soft_gamut`]: colours up to this share of the way from their luminance to the gamut's edge
+/// keep their chroma.
+pub const SOFT_GAMUT_KNEE: f32 = 0.8;
+/// … colours this far out (1.6 times the distance to the edge) land on the edge; beyond, the gamut map holds them there.
+pub const SOFT_GAMUT_LIMIT: f32 = 1.6;
+/// … the shape of the compression between (larger: sharper at the knee).
+pub const SOFT_GAMUT_POWER: f32 = 1.2;
+
+/// The scale of [`soft_gamut`]'s compression that takes [`SOFT_GAMUT_LIMIT`] onto the edge.
+pub fn soft_gamut_scale() -> f32 {
+    let (t, l, p) = (SOFT_GAMUT_KNEE, SOFT_GAMUT_LIMIT, SOFT_GAMUT_POWER);
+    (l - t) / (((l - t) / (1.0 - t)).powf(p) - 1.0).powf(1.0 / p)
+}
+
+/// Lapsewerk patch: linear output RGB `r` with its chroma (its distance from its luminance, weights `luma`) eased
+/// towards the gamut `0..=peak` instead of held on its edge. `u`, how far the colour reaches towards the edge (1 on it,
+/// the largest of each channel's share of the way to 0 or to `peak`), is kept up to [`SOFT_GAMUT_KNEE`] and compressed
+/// above it so that [`SOFT_GAMUT_LIMIT`] lands on the edge (the curve of the reference gamut compression of colour
+/// science: `knee + s·x / (1 + x^p)^(1/p)`, `x = (u − knee) / s`). Hue and luminance stay; the order of the colours by
+/// saturation too. A colour on the luminance axis, at black or at the peak is returned as it is; what lies beyond the
+/// limit is left to [`gamut_map_to`].
+#[inline]
+pub fn soft_gamut(r: [f32; 3], luma: [f32; 3], peak: f32) -> [f32; 3] {
+    let yy = luma[0] * r[0] + luma[1] * r[1] + luma[2] * r[2];
+    if !(yy > 0.0 && yy < peak) {
+        return r;
+    }
+    let mut u = 0.0f32;
+    for c in r {
+        u = u.max(if c < yy { (yy - c) / yy } else { (c - yy) / (peak - yy) });
+    }
+    // (a finite luminance in 0..peak leaves every share finite)
+    if u <= SOFT_GAMUT_KNEE {
+        return r;
+    }
+    let s = soft_gamut_scale();
+    let x = (u - SOFT_GAMUT_KNEE) / s;
+    let to = SOFT_GAMUT_KNEE + s * x / (1.0 + x.powf(SOFT_GAMUT_POWER)).powf(1.0 / SOFT_GAMUT_POWER);
+    let k = to / u;
+    r.map(|c| yy + (c - yy) * k)
+}
+
 #[inline]
 fn out_of_gamut(r: [f32; 3], t: f32) -> bool {
     let (lo, hi) = (r[0].min(r[1]).min(r[2]), r[0].max(r[1]).max(r[2]));
@@ -1553,6 +1605,37 @@ pub(crate) fn enc(v: f32, dither: f32) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    /// Lapsewerk patch: [`super::soft_gamut`] leaves colours well inside the gamut alone and eases the rest towards their
+    /// luminance, keeping luminance, hue and their order by saturation; what reached the edge lands inside it.
+    #[test]
+    fn soft_gamut_eases_saturated_colours_into_the_gamut() {
+        use super::{SOFT_GAMUT_LIMIT, soft_gamut};
+        let luma = [0.2126f32, 0.7152, 0.0722];
+        let y = |c: [f32; 3]| luma[0] * c[0] + luma[1] * c[1] + luma[2] * c[2];
+        // a grey and a pale colour: untouched
+        assert_eq!(soft_gamut([0.4; 3], luma, 1.0), [0.4; 3]);
+        assert_eq!(soft_gamut([0.45, 0.4, 0.38], luma, 1.0), [0.45, 0.4, 0.38]);
+        // a sky blue of luminance 0.6 at growing chroma: from the knee on less chroma than given, monotone, inside
+        let grey = 0.6f32;
+        let dir = [-0.3f32, 0.05, -(0.2126 * -0.3 + 0.7152 * 0.05) / 0.0722];
+        let reach = |k: f32| -> [f32; 3] { std::array::from_fn(|i| grey + k * dir[i]) };
+        let edge = (0..3).map(|i| if dir[i] > 0.0 { (1.0 - grey) / dir[i] } else { grey / -dir[i] }).fold(f32::MAX, f32::min);
+        let mut last = 0.0f32;
+        for step in 1..=40 {
+            let k = edge * SOFT_GAMUT_LIMIT * step as f32 / 40.0;
+            let (c, out) = (reach(k), soft_gamut(reach(k), luma, 1.0));
+            assert!((y(out) - y(c)).abs() < 1e-5, "luminance {c:?} → {out:?}");
+            let chroma = (out[2] - y(out)) / dir[2];
+            assert!(chroma <= k + 1e-5 && chroma > last, "step {step}: {chroma} after {last} (given {k})");
+            assert!(out.iter().all(|v| (-1e-5..=1.0 + 1e-5).contains(v)), "{out:?}");
+            // the hue: the chroma direction is the given one
+            assert!(((out[0] - y(out)) / dir[0] - chroma).abs() < 1e-4);
+            last = chroma;
+        }
+        // a colour on the edge (blue at white) comes off it
+        assert!(soft_gamut(reach(edge), luma, 1.0)[2] < 0.99);
+    }
+
     use super::*;
     use lightcraft_develop::Process;
 

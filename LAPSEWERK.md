@@ -163,3 +163,47 @@ Highlights at 0: 0.0163 against 0.0159).
 Lapsewerk measures every frame's range during its measuring pass, evens it over time and gives it back to each render.
 Tests: `tests_window::a_given_highlights_range_replaces_the_measured_one`; `lightcraft-pipeline` 551 unit tests and the
 GPU equivalence test `hs_range_matches` passed (release).
+
+## Patch – saturated colours eased into the output gamut (`RenderRequest::soft_gamut`)
+
+The gamut map to the output (`gamut_map_to`) desaturates a colour outside the gamut until it touches the edge: every
+colour beyond lands on the edge, so a smooth turquoise lake or a bright blue sky shows a flat channel at 0 or at white.
+A mountain lake at sunrise (Sony ZV-E10, process V28) had red at 0 on about 20 % of each frame (the water), the
+reference renders of the same sidecars on 0.3 %.
+
+- `finish::soft_gamut(r, luma, peak)`: before the gamut map, a colour's reach towards the edge (1 on it: the largest of
+  each channel's share of the way from its luminance to 0 or to the peak) is kept up to 0.8 and compressed above, so
+  that a colour 1.6 times as far out lands on the edge (the usual gamut compression curve,
+  `knee + s·x / (1 + x^1.2)^(1/1.2)`). Luminance and hue stay; what lies beyond 1.6 is left to the gamut map.
+- `RenderRequest::soft_gamut` (default `false`: upstream's output unchanged), `FinishParams::soft_gamut`, the GPU
+  kernel's `soft_gamut` (fields `SOFT_GAMUT`, `SOFT_GAMUT_K`); `RenderJob::with_soft_gamut` sets it and keys the
+  result apart. Not with soft proofing.
+
+Measured (the lake, 5 frames at a keyframe): red at 0 on 20.9 % → 1.1 % of the frame, mean ΔE against the gamut map
+alone 0.41; a city at dusk and a star field 0.01, the end of a mountain series 0.09, an orange night sky lit by a town
+2.4 (its most saturated colours, 0.8–1 of the way to the edge, a little paler). Tests:
+`finish::tests::soft_gamut_eases_saturated_colours_into_the_gamut`, `tests::soft_gamut_keeps_a_turquoise_off_the_gamut_floor`,
+GPU `equivalence::soft_gamut_matches`.
+
+## Patch – exposure offsets of Sony bodies for the default base curve (process V18)
+
+A DCP profile without a tone curve of its own (a camera's standard profile) renders with the fitted default curve, shifted by the
+camera's exposure offset (`default_tone::camera_ev`); Sony bodies had none, so a series developed with such a DCP came
+out 6.6–8.8 L* darker than the reference renders of the same sidecars through the same profile (and darker than the
+camera look). `CAMERA_EV` now has the ZV-E10 (+0.26, measured on 9 edited keyframe frames of a time-lapse) and the
+ILCE-7M4 (+0.40, measured on a whole time-lapse of 489 frames: its 6 keyframe frames rendered alone asked for +0.22,
+but the movie then came out about 4 L* darker than the reference renders, also at the keyframes;
+`docs/default-tone.md`), and the ZV-E10's offset for the a6100, a6400 and a6600, which share its
+sensor. The reference renders are JPEGs in BT.2020 primaries with gamma 2.4; a first measurement read them as sRGB and
+set +0.64 and +0.45, about 5 L\* too light. `default_tone::measured_camera_ev` says whether a camera was measured
+(`None` otherwise), so a caller can tell the user that such a profile may render a little off in brightness. Other
+cameras still get 0. Test: `default_tone::tests::camera_offsets_are_by_make_and_model` (a measured Sony body, the
+same-sensor bodies equal to the ZV-E10, an unmeasured one `None`).
+
+Not derived from a raw's or a profile's metadata: the Sony raws carry no baseline exposure, and the standard profiles of
+these bodies have no `BaselineExposureOffset`.
+
+Checked against the DNG specification and left as they are: the hue/saturation map (90 × 30 × 1) and look table
+(36 × 8 × 16, linear value encoding when the profile names none) are read value-major, hue, saturation and applied in
+linear ProPhoto HSV; two calibration illuminants are interpolated by inverse correlated colour temperature; a profile
+without `BaselineExposureOffset` adds nothing to the file's baseline exposure.

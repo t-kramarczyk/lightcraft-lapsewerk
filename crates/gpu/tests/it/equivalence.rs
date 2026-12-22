@@ -1435,6 +1435,24 @@ fn hs_range_matches() {
     check("V18 Highlights in a window", &src, &raw, &s, &win);
 }
 
+/// Lapsewerk patch: the soft gamut compression before the gamut map (`RenderRequest::soft_gamut`) matches the CPU's,
+/// on a saturated, vivid edit whose colours reach past the output gamut.
+#[test]
+fn soft_gamut_matches() {
+    if !gpu() {
+        return;
+    }
+    let src = scene(0, 960, 640);
+    let raw = SourceInfo { raw: true, ..Default::default() };
+    let req = RenderRequest { soft_gamut: true, ..RenderRequest::fit(720, 720) };
+    let mut s = DevelopSettings { process: Process::V18.version(), ..Default::default() };
+    s.color.saturation = 60.0;
+    s.color.vibrance = 40.0;
+    check("soft gamut, saturated", &src, &raw, &s, &req);
+    s.light.highlights = -70.0;
+    check("soft gamut, Highlights -70", &src, &raw, &s, &req);
+}
+
 /// Issue #632: the Highlights / Shadows base of each process (V1: the edge-aware filter of log
 /// luminance; V2 to V7: of its fine median, V8 on: of its detail-free plane, a radius that grows with the render) matches the CPU's, and
 /// a warm cache never hands one process the other's base.

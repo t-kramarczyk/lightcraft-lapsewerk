@@ -258,6 +258,10 @@ pub struct RenderRequest {
     /// on this render's source: a time-lapse holds it steady over its frames, where each frame's own range moves
     /// with the clouds. Before exposure, as [`frame_hs_range`] measures it; `None`: measured.
     pub hs_range: Option<hs_range::FrameRange>,
+    /// Lapsewerk patch: saturated colours near the edge of the output gamut are compressed softly into it
+    /// ([`finish::soft_gamut`]) before the gamut map, instead of being held hard on its edge, where a smooth sky or
+    /// water shows a flat channel at 0 or white. `false` (the default): the gamut map alone, as upstream.
+    pub soft_gamut: bool,
 }
 
 /// A window of the (virtual) full output, in its pixels: what a zoomed view needs, rendered
@@ -335,6 +339,7 @@ impl RenderRequest {
             // Lapsewerk patch: the area box (upstream: `Smooth`)
             downscale: Downscale::Area,
             hs_range: None,
+            soft_gamut: false,
         }
     }
 

@@ -49,6 +49,23 @@ does not know. `default_tone::camera_ev` holds the offsets:
 | Panasonic Lumix DC-S5 (RW2) | −0.04 | 6 photos from 6 days; with the offset 0.10 darker than Lightroom on average (0.44 lighter without) |
 | Panasonic Lumix DC-S5 II (DC-S5M2, RW2) | −0.03 | 6 photos from 6 days; 0.02 darker (0.32 lighter without) |
 | Panasonic Lumix DC-S5 IIX (DC-S5M2X, RW2) | −0.05 | 6 photos from 6 days; 0.06 darker (0.56 lighter without) |
+| Sony ZV-E10 (ARW; Lapsewerk patch) | +0.26 | 9 frames of one time-lapse (3 × 3 at its three keyframes, edited), against the reference renders of the same sidecars through the same profile; CIE L\* of the central three quarters: 5.0, 4.7 and 2.8 darker without (zero crossings at +0.31, +0.30, +0.18) |
+| Sony ILCE-6100, ILCE-6400, ILCE-6600 (ARW; Lapsewerk patch) | +0.26 | the ZV-E10's: the same 24.2 MP sensor (`spectral::SAME_SENSOR`); not measured on their own raws (the one a6400 series at hand has reference renders edited about a stop brighter than the camera's own JPEGs) |
+| Sony ILCE-7M4 (ARW; Lapsewerk patch) | +0.40 | the whole time-lapse (489 frames, two edited keyframes, every 5th frame measured) against the reference renders of the same sidecars: 8.6 darker without, 4.1 darker at +0.22, 0.6 lighter at +0.45 (zero crossing +0.42; at the two keyframes inside the movie +0.37 and +0.39). The 6 keyframe frames rendered on their own (3 × 2, night and day) cross at +0.22: see below |
+
+The reference renders of the two Sony series are JPEGs in BT.2020 primaries with a gamma 2.4 curve (their embedded ICC
+profile); they are decoded so. Read as sRGB they look about 3 L\* lighter, which gave offsets of +0.64 and +0.45 in a first
+measurement.
+
+Keyframes on their own and the whole movie disagree for the ILCE-7M4. A keyframe rendered alone carries only its own
+edit; inside the movie the same frame and every frame between the keyframes go through the time-lapse's exposure
+smoothing, which a short run does not have, and the movie came out about 3 L* darker than the reference renders at
++0.22 (the camera look 1 L* darker), evenly from day to night. What a user sees is the movie, so the offset is set from
+it: +0.40, between the zero crossing over all frames (+0.42) and the one at the keyframes inside the movie (+0.37 to
++0.39); the keyframes rendered alone come out about 3.5 L* lighter than their references with it. For the ZV-E10 both
+agree within 0.6 L* (whole movie 0.6 darker at +0.26, zero crossing +0.30), and +0.26 stays.
+CIE L* differences of the movies: the HEVC decoded as tagged (sRGB curve, BT.709), the reference JPEGs through their
+ICC profile, the references cropped to the movie's frame.
 
 Lightness differences are OkLab × 100, the mean over the central three quarters of each frame, unedited, against
 Camera Raw's render through the same camera's Adobe Standard profile. Adding a camera takes about 5 photos: render

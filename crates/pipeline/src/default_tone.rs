@@ -20,12 +20,31 @@ use lightcraft_develop::{DevelopSettings, Process};
 /// they were measured against. Each offset's photos, days and before/after error are in `docs/default-tone.md`, "The
 /// exposure offset"; the measurements stay outside the repository and only the fitted offsets are kept, as for the
 /// other V18 stages.
-const CAMERA_EV: [(&str, &str, f32); 4] =
-    [("Panasonic", "DC-S9", -0.10), ("Panasonic", "DC-S5", -0.04), ("Panasonic", "DC-S5M2", -0.03), ("Panasonic", "DC-S5M2X", -0.05)];
+/// (Lapsewerk patch: two Sony bodies, measured on edited time-lapse frames against the reference renders of the
+/// same sidecars, `docs/default-tone.md`; the ILCE-7M4's on the whole time-lapse rather than its keyframes alone,
+/// which ask for less; the ZV-E10's offset also for the a6100, a6400 and a6600, which share its sensor,
+/// `lightcraft_raw::spectral`'s same-sensor list.)
+const CAMERA_EV: [(&str, &str, f32); 9] = [
+    ("Panasonic", "DC-S9", -0.10),
+    ("Panasonic", "DC-S5", -0.04),
+    ("Panasonic", "DC-S5M2", -0.03),
+    ("Panasonic", "DC-S5M2X", -0.05),
+    ("Sony", "ZV-E10", 0.26),
+    ("Sony", "ILCE-6100", 0.26),
+    ("Sony", "ILCE-6400", 0.26),
+    ("Sony", "ILCE-6600", 0.26),
+    ("Sony", "ILCE-7M4", 0.40),
+];
 
 /// The measured exposure offset of a camera in stops, 0 for a camera not measured.
 pub fn camera_ev(make: &str, model: &str) -> f32 {
-    CAMERA_EV.iter().find(|(m, n, _)| make.trim().eq_ignore_ascii_case(m) && model.trim().eq_ignore_ascii_case(n)).map_or(0.0, |c| c.2)
+    measured_camera_ev(make, model).unwrap_or(0.0)
+}
+
+/// The measured exposure offset of a camera in stops, `None` for a camera not measured (Lapsewerk patch: a caller
+/// can tell the user that a profile without a tone curve of its own may render a little off in brightness).
+pub fn measured_camera_ev(make: &str, model: &str) -> Option<f32> {
+    CAMERA_EV.iter().find(|(m, n, _)| make.trim().eq_ignore_ascii_case(m) && model.trim().eq_ignore_ascii_case(n)).map(|c| c.2)
 }
 
 /// The default curve of `info` under `s`: from process V18, for a raw whose profile has no tone curve.
@@ -146,7 +165,14 @@ mod tests {
         assert_ne!(camera_ev("Panasonic", "DC-S5M2"), camera_ev("Panasonic", "DC-S9"));
         // a camera that was not measured gets no offset
         assert_eq!(camera_ev("Panasonic", "DC-G9M2"), 0.0);
-        assert_eq!(camera_ev("Sony", "ILCE-7M4"), 0.0);
+        assert_eq!(camera_ev("Sony", "ILCE-6700"), 0.0);
+        // (Lapsewerk patch) a Sony body measured on its raws, and the bodies sharing the ZV-E10's sensor
+        assert_ne!(camera_ev("SONY", "ILCE-7M4"), 0.0);
+        for same in ["ILCE-6100", "ILCE-6400", "ILCE-6600"] {
+            assert_eq!(camera_ev("SONY", same), camera_ev("Sony", "ZV-E10"), "{same}");
+        }
+        assert_eq!(measured_camera_ev("Sony", "ILCE-6700"), None);
+        assert!(measured_camera_ev("Sony", "ZV-E10").is_some());
     }
 
     #[test]

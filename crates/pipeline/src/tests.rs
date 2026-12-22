@@ -1543,3 +1543,25 @@ fn camera_chroma_bound_starts_at_v28() {
     let v28 = at(Process::V28.version());
     assert!(v26.iter().zip(&v28).any(|(a, b)| (a - b).abs() > 1e-4), "V28 bounds the camera chroma, V26 does not");
 }
+
+/// Lapsewerk patch: a smooth turquoise beyond sRGB (water, a sky) that the gamut map alone holds at red 0 keeps a red
+/// channel above 0 with the soft gamut compression, and stays as dark and as light as without it.
+#[test]
+fn soft_gamut_keeps_a_turquoise_off_the_gamut_floor() {
+    // linear Rec.2020, brighter to the right: red below 0 in sRGB all the way
+    let mut src = Rgb32f::filled(32, 8, [0.0; 3]);
+    for (i, px) in src.data.iter_mut().enumerate() {
+        let k = 0.5 + (i % 32) as f32 / 32.0;
+        *px = [0.03 * k, 0.16 * k, 0.17 * k];
+    }
+    let info = SourceInfo::default();
+    let s = DevelopSettings::default();
+    let hard = render(&src, &info, &s, &RenderRequest::fit(32, 8)).image;
+    let soft = render(&src, &info, &s, &RenderRequest { soft_gamut: true, ..RenderRequest::fit(32, 8) }).image;
+    assert!(hard.data.iter().all(|p| p[0] == 0), "the gamut map alone should hold red at 0 here");
+    assert!(soft.data.iter().all(|p| p[0] > 0), "{:?}", &soft.data[..4]);
+    let luma = |p: &[u8; 4]| 0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2]);
+    for (h, s) in hard.data.iter().zip(&soft.data) {
+        assert!((luma(h) - luma(s)).abs() < 6.0, "{h:?} {s:?}");
+    }
+}

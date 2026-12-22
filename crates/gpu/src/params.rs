@@ -141,6 +141,10 @@ const FIELDS: &[(&str, usize)] = &[
     ("LIGHT_OFF", 1),
     // the render's peak over SDR white (`FinishParams::peak`; above 1: an HDR render)
     ("PEAK", 1),
+    // Lapsewerk patch: the soft gamut compression before the gamut map (`finish::soft_gamut`): on, then its knee,
+    // scale and power
+    ("SOFT_GAMUT", 1),
+    ("SOFT_GAMUT_K", 3),
     ("MONOTONE_CHROMA", 1),
     // `finish::ChromaBound`: working → linear sRGB, and the slopes the fit needs
     ("CHROMA_REF_M", 9),
@@ -400,6 +404,11 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
     }
     p.fs("LIGHT_W", &light.iter().map(|op| op.weight).collect::<Vec<f32>>());
     p.f("PEAK", fp.peak);
+    if fp.soft_gamut && fp.proof.is_none() {
+        use lightcraft_pipeline::finish::{SOFT_GAMUT_KNEE, SOFT_GAMUT_POWER, soft_gamut_scale};
+        p.b("SOFT_GAMUT", true);
+        p.fs("SOFT_GAMUT_K", &[SOFT_GAMUT_KNEE, soft_gamut_scale(), SOFT_GAMUT_POWER]);
+    }
     p.b("MONOTONE_CHROMA", fp.chroma_bound.is_some());
     if let Some(bound) = &fp.chroma_bound {
         p.fs("CHROMA_REF_M", bound.reference.as_flattened());

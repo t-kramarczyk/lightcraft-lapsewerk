@@ -911,6 +911,32 @@ fn gamut_scale(r: vec3<f32>, luma: vec3<f32>, top: f32) -> f32 {
     return tg;
 }
 
+// Lapsewerk patch, `finish::soft_gamut`: the chroma eased towards the gamut 0..top above the knee.
+fn soft_gamut(r: vec3<f32>, luma: vec3<f32>, top: f32) -> vec3<f32> {
+    let yy = dot(luma, r);
+    if (!(yy > 0.0 && yy < top)) {
+        return r;
+    }
+    var u = 0.0;
+    for (var k = 0u; k < 3u; k++) {
+        let cc = r[k];
+        if (cc < yy) {
+            u = max(u, (yy - cc) / yy);
+        } else {
+            u = max(u, (cc - yy) / (top - yy));
+        }
+    }
+    let knee = pf(F_SOFT_GAMUT_K);
+    if (!(u > knee)) {
+        return r;
+    }
+    let s = pf(F_SOFT_GAMUT_K + 1u);
+    let pw = pf(F_SOFT_GAMUT_K + 2u);
+    let x = (u - knee) / s;
+    let to = knee + s * x / pow(1.0 + pow(x, pw), 1.0 / pw);
+    return yy + (r - yy) * (to / u);
+}
+
 // ... and `r` scaled by it.
 fn gamut_apply(r: vec3<f32>, luma: vec3<f32>, tg: f32, top: f32) -> vec3<f32> {
     if (tg < 1.0) {
@@ -1251,6 +1277,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         r = mul3(mat_at(F_OUT_M), d);
     }
     let oy = vec3<f32>(pf(F_OUT_Y), pf(F_OUT_Y + 1u), pf(F_OUT_Y + 2u));
+    // (Lapsewerk patch: saturated colours eased into the gamut first)
+    if (pu(F_SOFT_GAMUT) != 0u) {
+        r = soft_gamut(r, oy, peak);
+    }
     let tg = gamut_scale(r, oy, peak);
     if (pu(F_PROOF) != 0u && pu(F_PROOF_DISP_WARN) != 0u && warn == 0u && out_of_gamut(r, tg)) {
         warn = 2u;

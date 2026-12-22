@@ -240,6 +240,7 @@ impl WireJob {
             display: None,
             downscale: lightcraft_engine::pipeline::Downscale::Smooth,
             hs_range: None,
+            soft_gamut: false,
         }
     }
 

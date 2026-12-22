@@ -222,6 +222,19 @@ impl RenderJob {
         (result, range)
     }
 
+    /// Lapsewerk patch: ease saturated colours into the output gamut ([`lightcraft_pipeline::RenderRequest::soft_gamut`]).
+    /// Gets its own result key and is never kept as the photo's view preview.
+    pub fn with_soft_gamut(mut self, on: bool) -> Self {
+        if on != self.request.soft_gamut {
+            self.key ^= 0x2f6b_95c1_8e3d_7a41;
+            self.request.soft_gamut = on;
+        }
+        if on {
+            self.view_cache = None;
+        }
+        self
+    }
+
     pub fn draft(mut self) -> Self {
         if self.request.quality != Quality::Draft {
             self.request.quality = Quality::Draft;
