@@ -262,6 +262,10 @@ pub struct RenderRequest {
     /// ([`finish::soft_gamut`]) before the gamut map, instead of being held hard on its edge, where a smooth sky or
     /// water shows a flat channel at 0 or white. `false` (the default): the gamut map alone, as upstream.
     pub soft_gamut: bool,
+    /// Lapsewerk patch: global Shadows reaching deeper ([`finish::deep_shadows`]): this many stops more at full
+    /// positive Shadows for a neighbourhood 7 stops or more below middle grey, none from 3 stops up. 0 (the default):
+    /// Shadows as upstream. CPU only; the GPU path ignores it.
+    pub deep_shadows: f32,
 }
 
 /// A window of the (virtual) full output, in its pixels: what a zoomed view needs, rendered
@@ -340,6 +344,7 @@ impl RenderRequest {
             downscale: Downscale::Area,
             hs_range: None,
             soft_gamut: false,
+            deep_shadows: 0.0,
         }
     }
 

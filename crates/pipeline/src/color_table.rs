@@ -19,6 +19,8 @@
 
 mod batch;
 pub mod decode;
+/// Lapsewerk patch: a profile XMP's hue/saturation/value table (`crs:LookTable`).
+pub mod look_table;
 
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 

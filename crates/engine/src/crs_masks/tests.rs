@@ -367,3 +367,36 @@ fn spots_render() {
         |d: &DevelopSettings| lightcraft_pipeline::render(&img, &Default::default(), d, &lightcraft_pipeline::RenderRequest::fit(96, 64)).image.data;
     assert_ne!(render(&DevelopSettings { light: s.light, ..Default::default() }), render(&s), "the spots change the picture");
 }
+
+#[test]
+fn a_landscape_masks_sky_category_is_the_sky_others_stay_unsupported() {
+    let landscape = |category: &str| {
+        let packet = PACKET.replace(
+            r#"crs:MaskSubType="2" crs:MaskBlendMode="0""#,
+            &format!(r#"crs:MaskSubType="0" crs:MaskSubCategoryID="{category}" crs:MaskBlendMode="0""#),
+        );
+        let d = lightcraft_meta::parse_xmp(&packet).unwrap();
+        let (partial, unmapped) = crate::crs::to_partial_report(&d.properties, Some(&d.values), crate::crs::Target::Any, 1.5);
+        (DevelopSettings::default().merged(&partial).unwrap(), unmapped)
+    };
+    let (sky, unmapped) = landscape("50006");
+    assert_eq!(sky.masks[0].components[0].shape, MaskShape::Sky);
+    assert!(!unmapped.iter().any(|u| u.contains("AI mask (0)")), "{unmapped:?}");
+    // Lapsewerk patch: point colours in the correction aren't carried over, and say so (an unused slot doesn't)
+    let points = |slot: &str| {
+        let packet = PACKET.replacen(
+            r#"<crs:CorrectionMasks>"#,
+            &format!(r#"<crs:LocalPointColors><rdf:Seq><rdf:li>{slot}</rdf:li></rdf:Seq></crs:LocalPointColors><crs:CorrectionMasks>"#),
+            1,
+        );
+        let d = lightcraft_meta::parse_xmp(&packet).unwrap();
+        crate::crs::to_partial_report(&d.properties, Some(&d.values), crate::crs::Target::Any, 1.5).1
+    };
+    let used = points("0.657400, 0.651453, 0.521715, 0.000000, -0.204441, 0.000000, 0.500000");
+    assert!(used.iter().any(|u| u.contains("LocalPointColors")), "{used:?}");
+    let unused = points("-1.000000, -1.000000, -1.000000, -1.000000");
+    assert!(!unused.iter().any(|u| u.contains("LocalPointColors")), "{unused:?}");
+    let (other, unmapped) = landscape("50002");
+    assert_ne!(other.masks.first().and_then(|m| m.components.first()).map(|c| &c.shape), Some(&MaskShape::Sky));
+    assert!(unmapped.iter().any(|u| u.contains("AI mask (0)")), "{unmapped:?}");
+}

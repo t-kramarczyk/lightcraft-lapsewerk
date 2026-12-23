@@ -241,6 +241,7 @@ impl WireJob {
             downscale: lightcraft_engine::pipeline::Downscale::Smooth,
             hs_range: None,
             soft_gamut: false,
+            deep_shadows: 0.0,
         }
     }
 

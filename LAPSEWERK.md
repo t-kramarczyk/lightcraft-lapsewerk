@@ -207,3 +207,69 @@ Checked against the DNG specification and left as they are: the hue/saturation m
 (36 × 8 × 16, linear value encoding when the profile names none) are read value-major, hue, saturation and applied in
 linear ProPhoto HSV; two calibration illuminants are interpolated by inverse correlated colour temperature; a profile
 without `BaselineExposureOffset` adds nothing to the file's baseline exposure.
+
+## Patch – profiles written as XMP that build on a camera profile (`crs:LookTable`)
+
+Some profiles written as XMP (`crs:PresetType="Look"`) are not a colour table over any photo but a camera profile
+named by `crs:CameraProfile` (a DCP of the camera) plus a hue/saturation/value table of their own (`crs:LookTable`
+naming a `crs:Table_<id>`, not `crs:RGBTable`) and a few settings (a point curve, sometimes Clarity, Highlights,
+Shadows or black and white). Upstream reads only `crs:RGBTable`; such a profile imported upstream keeps its settings and
+loses its table.
+
+- `lightcraft_pipeline::color_table::look_table::decode(text)`: the table's text as a DNG profile look table
+  (`lightcraft_raw::profile::HsvTable`). Same packing as a colour table (base-85, stated length, zlib), then five `u32`
+  (`0, 1`, hue, saturation and value divisions), the entries as three `f32` (hue shift in degrees, saturation scale,
+  value scale) value-major, hue, saturation – a DNG look table's order – and a `u32` value encoding (0 linear,
+  1 sRGB). Anything else is refused with a reason. Worked out from the files' observable structure: in the files
+  seen, the hue axis wraps smoothly at the stride of the saturation axis, and greys (saturation 0) keep their value at
+  every hue only in this order.
+- `lightcraft_pipeline::color_table::look_table::stacked(base, look)`: a camera profile's own look table followed by a
+  profile XMP's as one table (sampled on a grid twice as fine as the finer of the two, in the XMP table's value
+  encoding), since a profile carries one look table. The XMP's table is the same for every camera, so it changes the
+  camera profile's rendering, the DCP's own look table included, rather than replacing it.
+- `lightcraft_engine::look_profiles::read_based_xmp(name, bytes)` → `BasedLook`: `read_xmp`'s `LookFile`, the camera
+  profile it builds on (`crs:CameraProfile`) and its decoded table.
+- `lightcraft_pipeline::profiles::Look::apply_to`: the look's `apply`, public, for a caller that develops with a
+  look without an imported profile in the session.
+
+Nothing changes for upstream's callers. Lapsewerk develops such a profile as its base DCP with the DCP's own look table and then the file's
+(`stacked`), and the look's settings applied to each frame's render. Tests: `color_table::look_table::tests`
+(3), `look_profiles::based_tests` (2), all on tables of our own numbers.
+
+## Patch – a landscape mask's sky category read as the sky
+
+`crs_masks`: a `Mask/Image` of sub-type 0 (a landscape mask, divided into categories by `crs:MaskSubCategoryID`) was
+skipped as an unsupported AI mask. Its category 50006 is the sky (in the sidecars seen named so by their author, its
+reference point in the sky) and now becomes the sky component (`{"kind": "sky"}`), as sub-type 2 already did; the other
+categories (mountains, vegetation, water …) have no counterpart and stay unsupported. In a time-lapse whose sky mask
+(saturation −10, temperature −3) had been dropped, the sky came out redder and yellower than the reference renders of the
+same sidecars: over 9 frames from night to day the sky's Δa* +1.8 → +0.9, its ΔE 14.5 → 11.8 by night and 10.2 → 9.2
+by day, at dawn unchanged (14.2). Test
+`crs_masks::tests::a_landscape_masks_sky_category_is_the_sky_others_stay_unsupported`.
+
+## Patch – Shadows reaching deeper (`RenderRequest::deep_shadows`)
+
+Global Shadows lifts a neighbourhood's log luminance by at most `1.7 × amount` stops, the full lift from 4.8 stops below
+middle grey down. Against reference renders of the same sidecars from the raw editor they were made in, a dark forest
+under a bright sky (Shadows +70, two keyframes, 489 frames, profile without a tone curve) came out 1.8 to 3.0 stops
+darker by night, at dusk and by day; a foreground of middle tones (Shadows +39, another series) only 0.2 to 0.3 stops,
+skies within 0.3. Every Light and Presence slider set to 0, Shadows at +100, the parametric curve or a point curve
+lifting the toe each closed part of the forest's gap, and the global ones (curves) lifted the other series' middle
+shadows past its reference by as much: the gap sits in the deepest neighbourhoods only.
+
+- `RenderRequest::deep_shadows: f32` (stops, default 0: as upstream) and `finish::deep_shadows(sh, amount, base)`: at
+  positive global Shadows `sh` (−1..1) a further `sh × amount` stops for a neighbourhood (the base plane) 7 stops or
+  more below grey, rising smoothly from none at 3 stops. CPU (`local_tone_delta`); the GPU path ignores it.
+- `RenderJob::with_deep_shadows(amount)` sets it and keys the result apart (never kept as the view preview).
+
+Lapsewerk sets it (2 stops) for sequences whose keyframes were edited in another raw editor. Over 9 frames of each
+series: the forest's gap −2.7 → −0.5 stops (ΔE by night 6.4 → 3.9, at dawn 8.8 → 4.4, by day 20.6 → 13.3), the
+other series within 0.02 ΔE of before. Test `finish::tests::deep_shadows_reach_deep_tones_only`.
+
+## Patch – a mask's point colours reported, not silently dropped
+
+`crs_masks::unmapped_local`: a correction's `crs:LocalPointColors` (sampled colours with their shifts and ranges, a
+list rather than a number) was neither carried over nor reported, because only numeric `Local*` fields were looked at.
+Masks here have no point colours, so a used slot (any number but the empty marker −1) is now reported as
+`LocalPointColors` with the other unmapped local sliders; an empty slot is not. Rendering is unchanged. Test in
+`crs_masks::tests::a_landscape_masks_sky_category_is_the_sky_others_stay_unsupported`.

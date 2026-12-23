@@ -167,6 +167,13 @@ impl Look {
         h.finish()
     }
 
+    /// Lapsewerk patch: [`Self::apply`] for a caller that develops with the look without an imported profile in
+    /// the session (a camera profile with a look of its own): `s` with this look applied at `k` (the Amount as a
+    /// fraction, 0–2), and whether it put anything in them.
+    pub fn apply_to(&self, s: &mut DevelopSettings, k: f64) -> bool {
+        self.apply(s, k)
+    }
+
     /// `s` with this look applied at `k` (the Amount as a fraction, 0–2). Returns whether it put anything in them: a
     /// slider, black and white, a vignette style, or a point curve where the photo had none of its own.
     fn apply(&self, s: &mut DevelopSettings, k: f64) -> bool {

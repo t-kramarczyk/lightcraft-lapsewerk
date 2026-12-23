@@ -235,6 +235,21 @@ impl RenderJob {
         self
     }
 
+    /// Lapsewerk patch: global Shadows reaching deeper ([`lightcraft_pipeline::RenderRequest::deep_shadows`], stops).
+    /// Gets its own result key and is never kept as the photo's view preview.
+    pub fn with_deep_shadows(mut self, amount: f32) -> Self {
+        let amount = if amount.is_finite() { amount.max(0.0) } else { 0.0 };
+        if amount.to_bits() != self.request.deep_shadows.to_bits() {
+            self.key ^= u64::from(self.request.deep_shadows.to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ u64::from(amount.to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            self.request.deep_shadows = amount;
+        }
+        if amount > 0.0 {
+            self.view_cache = None;
+        }
+        self
+    }
+
     pub fn draft(mut self) -> Self {
         if self.request.quality != Quality::Draft {
             self.request.quality = Quality::Draft;

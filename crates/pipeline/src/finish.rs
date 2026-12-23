@@ -413,6 +413,8 @@ pub struct FinishParams {
     /// Lapsewerk patch: [`soft_gamut`] before the gamut map to the output ([`crate::RenderRequest::soft_gamut`];
     /// not with soft proofing).
     pub soft_gamut: bool,
+    /// Lapsewerk patch: [`deep_shadows`]' strength ([`crate::RenderRequest::deep_shadows`]).
+    pub deep_shadows: f32,
 }
 
 pub struct FinishParamsInput<'a> {
@@ -471,6 +473,7 @@ impl FinishParams {
         FinishParams {
             peak,
             soft_gamut: false,
+            deep_shadows: 0.0,
             chroma_bound: (s.process.process() >= Process::V28 && !rgb_tone && tone.chroma_lut().iter().any(|&k| k != 1.0))
                 .then(|| ChromaBound::new(&tone)),
             // the channel mixer and the calibration primaries, composed (each only when its section is on)
@@ -781,6 +784,7 @@ pub(crate) fn finish(p: &Prepared, plan: &crate::Plan<'_>, info: &SourceInfo, re
     });
     fp.proof = proof.map(|pr| pr.params(space));
     fp.soft_gamut = req.soft_gamut;
+    fp.deep_shadows = req.deep_shadows;
     if let Some(d) = display {
         fp.for_display(d, proof);
     }
@@ -819,6 +823,7 @@ pub(crate) fn finish_deep(p: &Prepared, plan: &crate::Plan<'_>, info: &SourceInf
     });
     fp.proof = proof.map(|pr| pr.params(space));
     fp.soft_gamut = req.soft_gamut;
+    fp.deep_shadows = req.deep_shadows;
     let trc = fp.out_trc;
     let samples = match depth {
         OutputDepth::F32Linear => {
@@ -1406,6 +1411,7 @@ fn local_tone_delta(
         let shadow_weight = 1.0 - smooth(-4.8, 0.3, base);
         let highlight_weight = smooth(-1.0, 2.8, base);
         delta += shadows * 1.7 * shadow_weight * shadow_weight.sqrt();
+        delta += deep_shadows(fp.sh, fp.deep_shadows, base);
         delta += match range {
             Some(r) => r.apply(highlights, base),
             None => highlights * 1.7 * highlight_weight,
@@ -1461,6 +1467,19 @@ fn local_tone_delta(
 
 /// For the gamut warnings: `r` needed desaturating by `t` to fit, and isn't simply a neutral
 /// beyond white or below black (that's clipping, which the clipping warnings show).
+/// Lapsewerk patch: the lift global Shadows (`sh`, −1..1) adds at the base plane's `base` (log2 relative to grey)
+/// beyond its own lift ([`crate::RenderRequest::deep_shadows`]): `amount` stops at full positive Shadows for a
+/// neighbourhood 7 stops or more below grey, rising smoothly from none at 3 stops. A photo's dark land under a bright
+/// sky (a forest at dawn, a hill at night) is lifted further, its middle tones are not. Nothing for negative Shadows or
+/// an amount of 0.
+#[inline]
+pub fn deep_shadows(sh: f32, amount: f32, base: f32) -> f32 {
+    if sh <= 0.0 || amount <= 0.0 {
+        return 0.0;
+    }
+    sh * amount * smooth(-3.0, -7.0, base)
+}
+
 /// Lapsewerk patch, [`soft_gamut`]: colours up to this share of the way from their luminance to the gamut's edge
 /// keep their chroma.
 pub const SOFT_GAMUT_KNEE: f32 = 0.8;
@@ -1605,6 +1624,20 @@ pub(crate) fn enc(v: f32, dither: f32) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    /// Lapsewerk patch: [`super::deep_shadows`] lifts a deep neighbourhood further, the middle tones not at all, and
+    /// nothing without positive Shadows or an amount.
+    #[test]
+    fn deep_shadows_reach_deep_tones_only() {
+        use super::deep_shadows;
+        assert!(deep_shadows(0.7, 2.0, -6.5) > deep_shadows(0.7, 2.0, -4.0));
+        assert!(deep_shadows(0.7, 2.0, -4.0) > 0.0);
+        assert_eq!(deep_shadows(0.7, 2.0, -2.5), 0.0);
+        assert_eq!(deep_shadows(0.7, 2.0, 0.0), 0.0);
+        assert_eq!(deep_shadows(-0.7, 2.0, -9.0), 0.0);
+        assert_eq!(deep_shadows(0.7, 0.0, -9.0), 0.0);
+        assert!(deep_shadows(1.0, 2.0, -12.0) <= 2.0 + 1e-6);
+    }
+
     /// Lapsewerk patch: [`super::soft_gamut`] leaves colours well inside the gamut alone and eases the rest towards their
     /// luminance, keeping luminance, hue and their order by saturation; what reached the edge lands inside it.
     #[test]

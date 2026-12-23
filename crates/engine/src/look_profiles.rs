@@ -198,6 +198,36 @@ pub fn read_xmp(name: &str, bytes: &[u8], group: Option<String>) -> Result<Optio
     from_props(&d.properties, &d.values, &stem, group, text).map(Some)
 }
 
+/// Lapsewerk patch: a profile XMP that builds on a camera profile (`crs:CameraProfile`) with a
+/// hue/saturation/value table of its own (`crs:LookTable`), besides its settings ([`LookFile`]).
+#[derive(Clone, Debug)]
+pub struct BasedLook {
+    pub look: LookFile,
+    /// The camera profile it builds on, by name (`crs:CameraProfile`); `None`: it names none.
+    pub base_profile: Option<String>,
+    /// Its hue/saturation/value table, decoded ([`lightcraft_pipeline::color_table::look_table::decode`]);
+    /// `None`: it has none (or names one it doesn't hold).
+    pub look_table: Option<Result<lightcraft_raw::profile::HsvTable, String>>,
+}
+
+/// Lapsewerk patch: [`read_xmp`] with the camera profile the profile builds on and its
+/// hue/saturation/value table ([`BasedLook`]); `Ok(None)` when it is an XMP file of another kind.
+pub fn read_based_xmp(name: &str, bytes: &[u8]) -> Result<Option<BasedLook>, String> {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim_start_matches('\u{feff}');
+    let d = lightcraft_meta::parse_xmp(text).map_err(|e| e.to_string())?;
+    if !is_look(&d.properties) {
+        return Ok(None);
+    }
+    let stem = Path::new(name).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Profile".into());
+    let look = from_props(&d.properties, &d.values, &stem, None, text)?;
+    let base_profile = first(&d.properties, "crs:CameraProfile").map(str::to_string);
+    let look_table = first(&d.properties, "crs:LookTable")
+        .and_then(|id| first(&d.properties, &format!("crs:Table_{id}")))
+        .map(lightcraft_pipeline::color_table::look_table::decode);
+    Ok(Some(BasedLook { look, base_profile, look_table }))
+}
+
 fn is_xmp(p: &Path) -> bool {
     p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xmp"))
 }
@@ -791,3 +821,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+#[path = "look_profiles_based_tests.rs"]
+mod based_tests;

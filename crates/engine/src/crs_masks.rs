@@ -106,10 +106,22 @@ fn unmapped_local(c: &XmpValue) -> Vec<String> {
             let field = k.strip_prefix("crs:").filter(|f| f.starts_with("Local"))?;
             // 100 = "curve saturation unchanged", written with every correction
             let neutral = if field == "LocalCurveRefineSaturation" { 100.0 } else { 0.0 };
-            let set = num(c, k).is_some_and(|v| v != neutral);
+            // Lapsewerk patch: a correction's point colours (`LocalPointColors`, a list of sampled
+            // colours with their shifts and ranges) have no counterpart in a mask here: reported when
+            // a slot is used (an unused one is all -1), like any other unmapped local slider.
+            let set = if field == "LocalPointColors" {
+                m.get(k).is_some_and(|v| v.items().iter().filter_map(XmpValue::text).any(point_colour_used))
+            } else {
+                num(c, k).is_some_and(|v| v != neutral)
+            };
             (set && !LOCAL.iter().any(|(crs, ..)| *crs == field)).then(|| field.to_string())
         })
         .collect()
+}
+
+/// Whether a point colour slot (`a, b, c, …` numbers) is used: an empty one is all -1.
+fn point_colour_used(slot: &str) -> bool {
+    slot.split(',').filter_map(crate::crs::parse_num).any(|v| v != -1.0)
 }
 
 /// Perceptual lightness 0..1 (how range masks store luminance) → our range scale: log
@@ -229,6 +241,10 @@ fn component(m: &XmpValue, container: &str, aspect: f64) -> Result<Value, String
         "Mask/Image" => match text(m, "crs:MaskSubType") {
             Some("1") => json!({"kind": "subject"}),
             Some("2") => json!({"kind": "sky"}),
+            // Lapsewerk patch: a landscape mask (sub-type 0) of the category 50006 is its sky (named so by
+            // the author in the sidecars seen, its reference point in the sky); the other categories
+            // (mountains, vegetation, water …) have no counterpart here and stay unsupported.
+            Some("0") if text(m, "crs:MaskSubCategoryID") == Some("50006") => json!({"kind": "sky"}),
             other => return Err(format!("AI mask ({})", other.unwrap_or("?"))),
         },
         "Mask/RangeMask" => {
