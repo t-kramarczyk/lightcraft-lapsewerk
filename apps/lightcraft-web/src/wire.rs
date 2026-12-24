@@ -74,6 +74,10 @@ pub struct WireJob {
     /// before the field existed.
     #[serde(default)]
     pub space: OutputSpace,
+    /// The request's downscale filter (Lapsewerk patch: the engine's default is the area box, where upstream's is
+    /// `Smooth`): the worker shrinks as the inline path does; the default for a job sent before the field existed.
+    #[serde(default)]
+    pub downscale: lightcraft_engine::pipeline::Downscale,
     /// The imported profile the job renders with, from its snapshot ([`SourceInfo::profiles`]): the worker renders
     /// with it, so its pixels are the ones the job's keys (salted with the profile's fingerprint) stand for. `None`:
     /// the settings use no imported profile (or one this photo's camera can't use, which renders without it).
@@ -190,6 +194,7 @@ impl WireJob {
             window: job.request.window.map(|w| [w.x, w.y, w.w, w.h]),
             curve_input: job.curve_input,
             space: job.request.space,
+            downscale: job.request.downscale,
             profile: job.info.profiles.get(&job.settings.profile.id).map(|p| WireProfile {
                 id: job.settings.profile.id.clone(),
                 fingerprint: format!("{:x}", p.fingerprint),
@@ -238,7 +243,7 @@ impl WireJob {
             proof: None,
             window: self.window.map(|[x, y, w, h]| lightcraft_engine::pipeline::PixelWindow { x, y, w, h }),
             display: None,
-            downscale: lightcraft_engine::pipeline::Downscale::Smooth,
+            downscale: self.downscale,
             hs_range: None,
             soft_gamut: false,
             deep_shadows: 0.0,
@@ -752,6 +757,7 @@ mod tests {
             window: None,
             curve_input: None,
             space: OutputSpace::Srgb,
+            downscale: Default::default(),
             profile: None,
         };
         let mut core = WorkerCore::default();

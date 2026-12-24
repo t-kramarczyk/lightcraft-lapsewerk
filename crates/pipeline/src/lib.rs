@@ -195,7 +195,8 @@ impl Default for SourceInfo {
 }
 
 /// How a render shrinks its source to the output size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Downscale {
     /// The area box (Lapsewerk patch): each output pixel averages its own area. Never negative, so no dark
     /// rings around bright lights in linear light (city lights, planets in a night sky), and sharper than
