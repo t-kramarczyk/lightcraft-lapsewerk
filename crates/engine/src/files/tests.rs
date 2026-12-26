@@ -1252,8 +1252,16 @@ fn corrupt_cr3_falls_back_to_embedded_preview() {
 
 /// Issue #138: a DNG's own profile look (hue/saturation map, look table, tone curve) is
 /// applied when it's developed — Lightroom-converted DNGs rendered flat and muted without it.
+/// (Lapsewerk patch: the tables come with the white balance, so what is looked at here is the white-balanced photo.)
 #[test]
 fn dng_profile_look_is_applied() {
+    let load_bytes = |b: &[u8], edge: usize| {
+        load_bytes(b, edge).map(|(img, info)| {
+            let mut img = Rgb32f::clone(&img);
+            lightcraft_pipeline::local::white_balance(&mut img, &info, &lightcraft_develop::DevelopSettings::default());
+            (img, info)
+        })
+    };
     use lightcraft_raw::profile::{HsvTable, ProfileLook, ToneCurve};
     let plain = crate::tests_xmp::synthetic_dng_with(None, Default::default());
     let mut raw = lightcraft_raw::decode(&plain).unwrap();
@@ -1862,6 +1870,31 @@ fn dng_white_balance_uses_the_camera_colour_model() {
     let camera = render(&img, &info, &s, &req).image;
     let adapted = render(&img, &SourceInfo { camera_color: None, ..info.clone() }, &s, &req).image;
     assert_ne!(camera.data, adapted.data);
+}
+
+/// Which profile tables wait for the white balance: an imported profile's on every raw, a DNG's own unless something
+/// measures or works on the pixels with them on (Lapsewerk patch).
+#[test]
+fn profile_tables_wait_for_the_white_balance() {
+    use super::load::tables_after_wb;
+    use lightcraft_raw::{RawFormat, gaintable::GainTableMap};
+    let mut raw = lightcraft_raw::decode(&crate::tests_xmp::synthetic_dng_with(None, Default::default())).unwrap();
+    assert!(tables_after_wb(true, &raw, None) && tables_after_wb(false, &raw, None), "a DNG, with an imported profile and with its own");
+    raw.color.profile.gain_table_map = Some(GainTableMap {
+        points_v: 1,
+        points_h: 1,
+        points_n: 1,
+        spacing_v: 1.0,
+        spacing_h: 1.0,
+        origin_v: 0.0,
+        origin_h: 0.0,
+        weights: [0.2; 5],
+        gamma: 1.0,
+        gains: vec![2.0],
+    });
+    assert!(!tables_after_wb(false, &raw, None), "its own under a gain table map");
+    raw.format = RawFormat::Arw;
+    assert!(tables_after_wb(true, &raw, None), "an imported profile on a raw that is no DNG");
 }
 
 /// Apple ProRAW: like Lightroom Classic, the default render ignores the file's

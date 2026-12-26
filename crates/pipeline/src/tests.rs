@@ -1050,6 +1050,20 @@ fn stored_process_numbers_render_with_a_known_process() {
     }
 }
 
+/// Lapsewerk patch: a lightening vignette is a gain: black corners stay black, tones get brighter in proportion.
+#[test]
+fn a_lightening_vignette_keeps_black_black() {
+    let corner = |v: f32, amount: f64| {
+        let src = Rgb32f::from_fn(16, 16, |_, _| [v; 3]);
+        let mut s = DevelopSettings::default();
+        s.vignette.amount = amount;
+        s.vignette.midpoint = 0.0;
+        render(&src, &SourceInfo::default(), &s, &RenderRequest::fit(16, 16)).image.data[0][0]
+    };
+    assert_eq!(corner(0.0, 40.0), corner(0.0, 0.0));
+    assert!(corner(0.2, 40.0) > corner(0.2, 0.0));
+}
+
 /// Paint diverges from Color (and from Highlight) in both vignette directions: when darkening it
 /// lifts the black point and lowers corner contrast and saturation; when lightening it lifts
 /// channels below `1 - PAINT_LEVEL` and leaves the rest alone; amount 0 is a no-op.

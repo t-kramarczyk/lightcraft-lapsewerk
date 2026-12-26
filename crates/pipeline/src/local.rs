@@ -49,6 +49,7 @@ pub(crate) fn clamp_after_nr(img: &mut Rgb32f) {
 
 fn wb_gain(img: &mut Rgb32f, info: &SourceInfo, s: &DevelopSettings, gain: f32, retain_signed: bool) {
     let m = wb_matrix_for(info, s);
+    let tables = late_tables(info, s);
     let w = img.width;
     crate::for_rows(&mut img.data, w, |_, row| {
         for p in row.iter_mut() {
@@ -60,9 +61,73 @@ fn wb_gain(img: &mut Rgb32f, info: &SourceInfo, s: &DevelopSettings, gain: f32, 
                     m[2][0] * c[0] + m[2][1] * c[1] + m[2][2] * c[2],
                 ];
             }
+            if let Some(t) = &tables {
+                c = t.apply(c);
+            }
             *p = if retain_signed { c.map(|v| v * gain) } else { c.map(|v| (v * gain).max(0.0)) };
         }
     });
+}
+
+/// An imported camera profile's hue/saturation map and look table with the baseline exposure between them, resolved for
+/// the white balance of a render ([`late_tables`]).
+pub struct LateTables {
+    tables: lightcraft_raw::profile::ProfileTables,
+    /// The baseline exposure the source pixels carry, as a gain.
+    gain: f32,
+}
+
+impl LateTables {
+    /// One white-balanced linear Rec.2020 colour (its baseline exposure already on, as decoding leaves it).
+    #[inline]
+    pub fn apply(&self, c: [f32; 3]) -> [f32; 3] {
+        self.tables.apply(c.map(|v| v / self.gain), self.gain).map(|v| if v.is_finite() { v } else { 0.0 })
+    }
+}
+
+/// Whether the source's camera profile left its tables to the render ([`late_tables`]).
+pub fn has_late_tables(info: &SourceInfo) -> bool {
+    info.raw
+        && !info.relative_wb
+        && info.camera_color.as_deref().is_some_and(|c| {
+            let p = &c.tags.profile;
+            p.look_table.is_some() || p.hue_sat_map.iter().any(Option::is_some)
+        })
+}
+
+/// The tables of a camera profile (imported, or a DNG's own), which count on the colours under the white balance the photo is rendered
+/// with (Lapsewerk patch). The DNG specification (chapter 6) applies `ProfileHueSatMap` and `ProfileLookTable` to colours
+/// developed for the chosen white, the map interpolated for that white's temperature. Applied when decoding, they saw the
+/// as-shot white's colours and the white balance came after: the further the two lie apart, the further off the hues.
+/// `None`: the source has none left to apply.
+pub fn late_tables(info: &SourceInfo, s: &DevelopSettings) -> Option<LateTables> {
+    if !has_late_tables(info) {
+        return None;
+    }
+    let cc = info.camera_color.as_deref()?;
+    let (temp, tint) = effective_wb(info, s);
+    let as_shot = (temp - info.as_shot_temp).abs() < 1e-6 && (tint - info.as_shot_tint).abs() < 1e-6;
+    let white = if as_shot { cc.developed_for } else { lightcraft_color::cct::temp_tint_to_xy(temp, tint) };
+    let weight = lightcraft_raw::color::illuminant_weight(&cc.tags, white);
+    let tables = lightcraft_raw::profile::ProfileTables::new(&cc.tags.profile, weight)?;
+    Some(LateTables { tables, gain: 2f32.powf(cc.tags.baseline_exposure as f32) })
+}
+
+/// What tells the tables of [`late_tables`] apart in a cache key (the white balance is keyed beside it).
+pub(crate) fn late_tables_print(info: &SourceInfo) -> Option<u64> {
+    if !has_late_tables(info) {
+        return None;
+    }
+    let tags = &info.camera_color.as_deref()?.tags;
+    let p = &tags.profile;
+    let mut h = 0xcbf2_9ce4_8422_2325u64 ^ tags.baseline_exposure.to_bits();
+    for t in p.hue_sat_map.iter().chain(std::iter::once(&p.look_table)) {
+        h = h.wrapping_mul(0x100_0000_01b3) ^ u64::from(t.is_some());
+        for v in t.iter().flat_map(|t| t.data.iter().flatten()) {
+            h = (h ^ u64::from(v.to_bits())).wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    Some(h)
 }
 
 /// Whether `s` uses the checked Bradford white-balance adaptation (`Process::V10` on) instead
@@ -426,7 +491,8 @@ pub(crate) fn frame_range(
     proxy_w: usize,
     proxy_h: usize,
 ) -> Option<crate::hs_range::FrameRange> {
-    type Key = (u64, Frame, usize, usize, lightcraft_develop::Process, usize, bool, Option<[[u32; 3]; 3]>, Option<usize>, Option<String>);
+    type Key =
+        (u64, Frame, usize, usize, lightcraft_develop::Process, usize, bool, Option<[[u32; 3]; 3]>, Option<usize>, Option<String>, Option<u64>);
     type Entry = (Key, Option<crate::hs_range::FrameRange>);
     static CACHE: std::sync::Mutex<Vec<Entry>> = std::sync::Mutex::new(Vec::new());
     let ppl = frame.px_per_long(proxy_w);
@@ -442,6 +508,7 @@ pub(crate) fn frame_range(
         wb_matrix_for(info, s).map(|m| m.map(|r| r.map(f32::to_bits))),
         local_tone,
         crate::negative::enabled(s).then(|| format!("{:?}", s.negative)),
+        late_tables_print(info),
     );
     if let Some(e) = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|e| e.0 == key) {
         return e.1;

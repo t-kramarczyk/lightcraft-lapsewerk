@@ -94,7 +94,8 @@ pub use tone::ToneMap;
 /// spec ch. 6) instead of adapting the as-shot rendering ([`local::wb_matrix_for`]).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CameraColor {
-    /// The file's colour tags (its profile look left out: it is applied at load).
+    /// The file's colour tags. Its profile look is left out (it is applied at load), but for the tables of an imported
+    /// camera profile: those are applied after the white balance ([`local::late_tables`], Lapsewerk patch).
     pub tags: lightcraft_raw::ColorData,
     /// The white the source pixels were developed for.
     pub developed_for: lightcraft_color::Xy,
@@ -757,8 +758,8 @@ pub fn plan<'a>(src: &Rgb32f, info: &SourceInfo, s: &'a DevelopSettings, req: &R
         format!("{eyes:?}"),
         // defringe runs in this stage
         format!("{:?}", s.optics),
-        // and the local tone mapping
-        local_tone::enabled(info, s),
+        // and the local tone mapping, and a camera profile's tables
+        (local_tone::enabled(info, s), local::late_tables_print(info)),
         // and Convert Negative
         negative::enabled(s).then(|| format!("{:?}", s.negative)),
         src_long,
@@ -919,10 +920,10 @@ pub fn lin_needs_cpu(s: &DevelopSettings, info: &SourceInfo) -> bool {
 }
 
 /// Whether a GPU render runs the whole scene-linear stage through [`lin_cpu`]: the camera's local
-/// tone mapping and Convert Negative are CPU-only and come before the white balance, so the
-/// stages after them cannot be split between the two.
+/// tone mapping and Convert Negative are CPU-only and come before the white balance, a camera profile's
+/// tables right after it, so the stages after them cannot be split between the two.
 pub fn lin_needs_cpu_stage(info: &SourceInfo, s: &DevelopSettings) -> bool {
-    local_tone::enabled(info, s) || negative::enabled(s)
+    local_tone::enabled(info, s) || negative::enabled(s) || local::has_late_tables(info)
 }
 
 /// The white-balanced, defringed, retouched image (before noise reduction): the CPU part of the

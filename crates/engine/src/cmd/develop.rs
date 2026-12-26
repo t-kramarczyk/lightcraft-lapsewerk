@@ -1092,6 +1092,7 @@ pub fn specs() -> Vec<CommandSpec> {
                         m[2][0] * sample[0] + m[2][1] * sample[1] + m[2][2] * sample[2],
                     ]
                 });
+                let c = lightcraft_pipeline::local::late_tables(&info, &d.effective()).map_or(c, |t| t.apply(c));
                 // The pick means the mixer, even with its section's eye off: instead of computing from
                 // the identity (nine values the render would never show), the same undo step switches
                 // the section on and the pick computes from the stored mixer — the one that will

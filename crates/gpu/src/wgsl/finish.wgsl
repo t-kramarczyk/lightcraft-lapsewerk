@@ -1098,6 +1098,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (hh != 0.0 || ss != 0.0) {
         let ws = 1.0 - sstep(-4.8, 0.3, base);
         delta += ss * 1.7 * ws * sqrt(ws);
+        // (Lapsewerk patch: `finish::deep_shadows`; sstep written out, its edges fall)
+        let deep = clamp((-3.0 - base) / 4.0, 0.0, 1.0);
+        delta += pf(F_DEEP_SH) * deep * deep * (3.0 - 2.0 * deep);
         if (pu(F_HS_RANGE) != 0u) {
             delta += hs_range_highlights(hh, base);
         } else {
@@ -1253,10 +1256,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 // is left alone
                 d = d + max(vec3<f32>(flat) - d, vec3<f32>(0.0)) * k;
             } else if (hdr) {
-                // lighten towards SDR white; never pull HDR highlights down to it
-                d = d + max(1.0 - d, vec3<f32>(0.0)) * amount * t * 0.85;
+                // Lapsewerk patch: lightening is a gain (black stays black), up to SDR white; HDR highlights stay
+                d = max(d, min(d * (1.0 + amount * t), vec3<f32>(1.0)));
             } else {
-                d = d + (1.0 - d) * amount * t * 0.85;
+                d = d * (1.0 + amount * t);
             }
         }
     }

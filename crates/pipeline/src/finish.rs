@@ -1135,10 +1135,11 @@ fn apply_vignette(mut d: [f32; 3], v: &Vig, t: f32, hdr: bool) -> [f32; 3] {
             // is left alone
             d = d.map(|c| c + (flat - c).max(0.0) * k);
         } else if hdr {
-            // lighten towards SDR white; never pull HDR highlights down to it
-            d = d.map(|c| c + (1.0 - c).max(0.0) * v.amount * t * 0.85);
+            // Lapsewerk patch: lightening is a gain, as darkening is, so black stays black; up to SDR white here,
+            // HDR highlights keep their value
+            d = d.map(|c| c.max((c * (1.0 + v.amount * t)).min(1.0)));
         } else {
-            d = d.map(|c| c + (1.0 - c) * v.amount * t * 0.85);
+            d = d.map(|c| c * (1.0 + v.amount * t));
         }
     }
     d

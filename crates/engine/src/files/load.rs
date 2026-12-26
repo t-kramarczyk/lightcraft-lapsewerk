@@ -296,6 +296,15 @@ fn load_bytes_now(
         let hue_sat = camera_look.as_ref().and_then(|p| p.hue_sat.as_ref()).and_then(crate::camera_preview::HueSat::new);
         // A DNG's own profile look (hue/saturation map, look table), DNG spec chapter 6.
         let tables = lightcraft_raw::profile::ProfileTables::new(&raw.color.profile, lightcraft_raw::color::illuminant_weight(&raw.color, xy));
+        // White balance re-evaluates the file's own colour model (when it has one and no file-local look matrix sits
+        // on top of it). A model's measured matrices never do: they only give the Kelvin scale its numbers, and the
+        // picture is adapted from the as-shot white as every fitted look is (so settings from before that scale
+        // existed render exactly as they did, `lightcraft_pipeline::local::legacy_white`).
+        let own_colour = scale.own_matrix && !t.matrix_is_fallback && (camera_look.is_none() || raw.format == lightcraft_raw::RawFormat::Dng);
+        // A camera profile's tables count on the colours under the white balance the photo is rendered with, so they are
+        // left to the render (Lapsewerk patch: `lightcraft_pipeline::local::late_tables`)
+        let late = tables_after_wb(dcp.is_some(), &raw, camera_look.as_ref()) && own_colour && !scale.relative && tables.is_some();
+        let tables = tables.filter(|_| !late);
         let colour = CameraColourModel {
             wb: t.wb,
             matrix: camera_look.as_ref().map(|p| p.matrix.mul(&t.matrix)).unwrap_or(t.matrix),
@@ -339,15 +348,15 @@ fn load_bytes_now(
             eprintln!("[profile] raw source {}×{} (max {max_edge}, ms after decode): {}", img.width, img.height, parts.join(", "));
         }
         let twin = twin.map(|picture| finish(picture, use_twin_mask).0);
-        // White balance re-evaluates the file's own colour model (when it has one and no file-local look matrix sits
-        // on top of it). A model's measured matrices never do: they only give the Kelvin scale its numbers, and the
-        // picture is adapted from the as-shot white as every fitted look is (so settings from before that scale
-        // existed render exactly as they did, `lightcraft_pipeline::local::legacy_white`).
-        let camera_color = (scale.own_matrix && !t.matrix_is_fallback && (camera_look.is_none() || raw.format == lightcraft_raw::RawFormat::Dng))
-            .then(|| {
-                let tags = lightcraft_raw::ColorData { profile: Default::default(), ..raw.color.clone() };
-                Arc::new(lightcraft_pipeline::CameraColor { tags, developed_for: xy })
-            });
+        let camera_color = own_colour.then(|| {
+            let mut tags = raw.color.clone();
+            let own = std::mem::take(&mut tags.profile);
+            if late {
+                tags.profile.hue_sat_map = own.hue_sat_map;
+                tags.profile.look_table = own.look_table;
+            }
+            Arc::new(lightcraft_pipeline::CameraColor { tags, developed_for: xy })
+        });
         let profile_curve = raw.color.profile.tone_curve.as_ref().and_then(dng_tone_curve);
         // an imported profile's own curve is applied per channel, as Adobe applies it (issue #5147)
         let camera_tone_rgb = dcp.is_some() && profile_curve.is_some();
@@ -564,6 +573,18 @@ pub(crate) fn dng_tone_curve(curve: &lightcraft_raw::profile::ToneCurve) -> Opti
         [x, curve.eval(x).min(0.9995)]
     });
     lightcraft_pipeline::tone::CameraTone::new(knots)
+}
+
+/// Whether the profile tables of `raw` count on the colours under the white balance the photo is rendered with (Lapsewerk
+/// patch, DNG specification chapter 6): an imported profile's on every raw, and those a DNG brings. Not where something is
+/// measured on the decoded pixels with a DNG's own tables on them, or works on them before the white balance: a fitted look
+/// with colour of its own (not only a tone), Apple ProRAW's Contrast key, a gain table map.
+pub(super) fn tables_after_wb(imported: bool, raw: &lightcraft_raw::RawImage, look: Option<&CameraLook>) -> bool {
+    imported
+        || (raw.format == lightcraft_raw::RawFormat::Dng
+            && look.is_none_or(|l| l.hue_sat.is_none() && l.matrix == lightcraft_color::Mat3::IDENTITY)
+            && raw.color.profile.gain_table_map.is_none()
+            && !is_apple_proraw(raw))
 }
 
 /// Apple ProRAW: a DNG whose EXIF `Make` is Apple and that carries a `ProfileToneCurve`, the one

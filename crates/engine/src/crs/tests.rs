@@ -513,6 +513,47 @@ fn named_wb_and_already_applied() {
     assert!(!has_adjustments(&props(bookkeeping)));
 }
 
+/// Lapsewerk patch: Auto written with the Kelvin and tint it came to is read as those numbers on a raw that edits in
+/// Kelvin; without numbers, or on other files, Auto stays Auto.
+#[test]
+fn auto_white_balance_with_its_kelvin_is_that_kelvin() {
+    let x = r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+             crs:WhiteBalance="Auto" crs:Temperature="4700" crs:Tint="+9"/>"#;
+    let p = props(x);
+    assert_eq!(to_partial(&p, Target::RawAbsolute)["wb"], json!({"mode": "custom", "temp": 4700.0, "tint": 9.0, "scale": "kelvin"}));
+    assert_eq!(to_partial(&p, Target::RawRelative)["wb"], json!({"mode": "auto"}));
+    assert_eq!(to_partial(&p, Target::Any)["wb"], json!({"mode": "auto"}));
+    let bare = props(&x.replace(r#" crs:Temperature="4700" crs:Tint="+9""#, ""));
+    assert_eq!(to_partial(&bare, Target::RawAbsolute)["wb"], json!({"mode": "auto"}));
+}
+
+/// Lapsewerk patch: a temperature or tint no raw can be set to is as good as none, and is reported.
+#[test]
+fn an_impossible_temperature_or_tint_counts_as_none() {
+    let packet = |mode: &str, t: &str, tint: &str| {
+        props(&format!(
+            r#"<rdf:Description xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+             crs:WhiteBalance="{mode}" crs:Temperature="{t}" crs:Tint="{tint}"/>"#
+        ))
+    };
+    for t in ["0", "NaN", "inf", "-5000", "1000000", "warm"] {
+        for (mode, want) in [("Auto", "auto"), ("Custom", "asShot")] {
+            let p = packet(mode, t, "9");
+            let (out, told) = to_partial_report(&p, None, Target::RawAbsolute, 1.5);
+            assert_eq!(out["wb"], json!({"mode": want}), "{mode} {t}");
+            assert!(told.iter().any(|s| s.contains(&format!("Temperature {t}"))), "{mode} {t}: {told:?}");
+        }
+    }
+    // a tint alone out of reach: the Kelvin stays
+    let p = packet("Auto", "4700", "NaN");
+    let wb = &to_partial(&p, Target::RawAbsolute)["wb"];
+    assert_eq!((&wb["mode"], &wb["temp"]), (&json!("custom"), &json!(4700.0)));
+    assert_eq!(unusable_white_balance(&p), ["Tint NaN"]);
+    // values within reach, and one never set, are nothing to report
+    assert!(unusable_white_balance(&packet("Custom", "2000", "-150")).is_empty());
+    assert!(unusable_white_balance(&packet("Auto", "-999999", "-999999")).is_empty());
+}
+
 #[test]
 fn custom_kelvin_on_relative_wb_raws_shifts_from_the_as_shot_white() {
     // Issue #510: a Sony ARW edited in Lightroom to Custom 3578 K / −5 next to an as-shot white

@@ -1018,7 +1018,7 @@ fn clipped_highlights_stay_neutral_on_both() {
 
 /// Black pixels have no hue. The GPU's `atan2(0, 0)` is undefined (NaN on some GPUs), which made
 /// every exactly black pixel NaN once a colour tool ran, and a lightening vignette then showed it:
-/// the CPU lifted the black corners, the GPU left them black.
+/// the CPU lifted the black corners, the GPU left them black. (Paint Overlay: the style that lightens black.)
 #[test]
 fn black_pixels_match_under_colour_tools_and_a_light_vignette() {
     if !gpu() {
@@ -1036,8 +1036,11 @@ fn black_pixels_match_under_colour_tools_and_a_light_vignette() {
     ] {
         let mut s = DevelopSettings::default();
         s.vignette.amount = 25.0;
+        // the gain of the other styles leaves black black; checked for parity, the lift with the painted one
         s.vignette.style = VignetteStyle::HighlightPriority;
         f(&mut s);
+        check(name, &src, &info, &s, &req);
+        s.vignette.style = VignetteStyle::PaintOverlay;
         check(name, &src, &info, &s, &req);
         let gpu = lightcraft_gpu::render(&src, &info, &s, &req, None).expect("gpu render").image;
         assert!(gpu.get(0, 0)[1] > 0, "{name}: the black corner is not lightened on the GPU");
@@ -1451,6 +1454,30 @@ fn soft_gamut_matches() {
     check("soft gamut, saturated", &src, &raw, &s, &req);
     s.light.highlights = -70.0;
     check("soft gamut, Highlights -70", &src, &raw, &s, &req);
+}
+
+/// Lapsewerk patch: global Shadows reaching deeper (`RenderRequest::deep_shadows`) matches the CPU's, on a scene dark
+/// enough for it to act, and does act.
+#[test]
+fn deep_shadows_match() {
+    if !gpu() {
+        return;
+    }
+    let src = scene(0, 960, 640);
+    let raw = SourceInfo { raw: true, ..Default::default() };
+    let plain = RenderRequest::fit(720, 720);
+    let req = RenderRequest { deep_shadows: 2.0, ..plain };
+    let mut s = DevelopSettings { process: Process::V18.version(), ..Default::default() };
+    s.light.exposure = -4.0;
+    s.light.shadows = 70.0;
+    let mean = |r: &RenderRequest| {
+        let d = lightcraft_pipeline::render(&src, &raw, &s, r).image.data;
+        d.iter().map(|p| f64::from(p[1])).sum::<f64>() / d.len() as f64
+    };
+    assert!(mean(&req) > mean(&plain) + 1.0, "deep shadows do nothing here");
+    check("deep shadows, Shadows +70", &src, &raw, &s, &req);
+    s.light.shadows = -40.0;
+    check("deep shadows, Shadows -40", &src, &raw, &s, &req);
 }
 
 /// Issue #632: the Highlights / Shadows base of each process (V1: the edge-aware filter of log

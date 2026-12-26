@@ -208,6 +208,23 @@ pub(crate) fn parse_num(s: &str) -> Option<f64> {
     (value.is_finite() && value != -999999.0).then_some(value)
 }
 
+/// Lapsewerk patch: the temperatures (Kelvin) and tints a raw can be developed with, as the Temp and Tint sliders reach.
+const KELVIN: std::ops::RangeInclusive<f64> = 2000.0..=50_000.0;
+const TINT: std::ops::RangeInclusive<f64> = -150.0..=150.0;
+
+/// Lapsewerk patch: the `crs:Temperature` and `crs:Tint` of a packet that no raw can be set to (0, not a number, past the
+/// sliders' reach), each as written (`Temperature 0`). They count as not given: taken as they stand, a temperature of 0
+/// made a picture all blue.
+pub fn unusable_white_balance(props: &Props) -> Vec<String> {
+    let bad = |k: &str, range: &std::ops::RangeInclusive<f64>| {
+        let text = props.get(&format!("crs:{k}"))?.first()?.trim();
+        // (-999999 is the other app's mark for a value never set)
+        let unset = text.is_empty() || text.parse::<f64>().is_ok_and(|v| v == -999999.0);
+        (!unset && parse_num(text).is_none_or(|v| !range.contains(&v))).then(|| format!("{k} {text}"))
+    };
+    [bad("Temperature", &KELVIN), bad("Tint", &TINT)].into_iter().flatten().collect()
+}
+
 fn boolean(props: &Props, k: &str) -> Option<bool> {
     first(props, k).map(|s| s.eq_ignore_ascii_case("true") || s == "1")
 }
@@ -329,7 +346,14 @@ pub fn to_partial(props: &Props, target: Target) -> Value {
         "flash" => "flash",
         _ => "custom",
     });
-    let abs = num(props, "crs:Temperature").map(|t| (t, num(props, "crs:Tint")));
+    // Lapsewerk patch: a temperature or tint no raw can be set to counts as not given, and is reported
+    let abs = num(props, "crs:Temperature").filter(|t| KELVIN.contains(t)).map(|t| (t, num(props, "crs:Tint").filter(|v| TINT.contains(v))));
+    let unusable = unusable_white_balance(props);
+    if !unusable.is_empty() {
+        skipped(&format!("{} (no usable value)", unusable.join(", ")));
+    }
+    // (a custom white balance without its number is no choice left: the photo's own)
+    let mode = if mode == Some("custom") && abs.is_none() && unusable.iter().any(|u| u.starts_with("Temperature")) { Some("asShot") } else { mode };
     let rel = num(props, "crs:IncrementalTemperature")
         .or(num(props, "crs:IncrementalTint").map(|_| 0.0))
         .map(|t| (rel_to_kelvin(t), num(props, "crs:IncrementalTint")));
@@ -353,6 +377,13 @@ pub fn to_partial(props: &Props, target: Target) -> Value {
         Target::RawRelative => rel.or_else(shifted),
     };
     match (mode, wb) {
+        // Lapsewerk patch: a photo's Auto with the Kelvin it came to is that Kelvin, not our own estimate anew
+        (Some("auto"), Some((t, tint))) if wb == abs && matches!(target, Target::RawAbsolute) => {
+            put(o, "wb.mode", json!("custom"));
+            put(o, "wb.temp", json!(t));
+            put(o, "wb.tint", json!(tint.unwrap_or(0.0)));
+            put(o, "wb.scale", json!("kelvin"));
+        }
         (Some(m), _) if m != "custom" => put(o, "wb.mode", json!(m)),
         (m, Some((t, tint))) => {
             put(o, "wb.mode", json!(m.unwrap_or("custom")));

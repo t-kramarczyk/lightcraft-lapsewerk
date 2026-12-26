@@ -917,3 +917,56 @@ fn an_import_look_with_another_camera_profile_does_not_use_the_settings_read() {
     assert_ne!((look.wb.temp, look.wb.tint), (p.develop.wb.temp, p.develop.wb.tint), "the profiles differ: so do the Autos");
     assert_ne!((p.develop.wb.temp, p.develop.wb.tint), (2500.0, -10.0), "the settings' own Auto");
 }
+
+/// A profile's look table reads the colours under the white balance the photo is rendered with (DNG specification,
+/// chapter 6), not the as-shot white's: a table that only turns blue hues leaves a picture alone that the white balance has
+/// made warm, and turns one it has made blue. The preview's processor and the export's take the same road.
+#[test]
+fn a_profiles_tables_follow_the_white_balance() {
+    use lightcraft_develop::{DevelopSettings, WbMode};
+    use lightcraft_raw::profile::HsvTable;
+    let dng = crate::tests_xmp::synthetic_dng_with(None, Default::default());
+    // hues from 180° to 300° shifted by 60°
+    let (hues, sats) = (36usize, 2usize);
+    let data = (0..hues * sats).map(|i| if (18..30).contains(&(i / sats)) { [60.0, 1.0, 1.0] } else { [0.0, 1.0, 1.0] }).collect();
+    let table = HsvTable { hue_divisions: hues, sat_divisions: sats, val_divisions: 1, data, srgb_value: false };
+    let plain = swapping_profile("Plain");
+    let mut tabled = plain.clone();
+    tabled.color.profile.look_table = Some(table);
+    let balanced = |p: &DcpProfile, temp: f64| {
+        let (mut img, info) = crate::files::load_bytes_with(&dng, 64, Some(p)).unwrap();
+        // a grey patch: only the white balance colours it
+        let grey = lightcraft_raster::Rgb32f::filled(8, 8, [0.2; 3]);
+        img.clone_from(&grey);
+        let mut s = DevelopSettings::default();
+        (s.wb.mode, s.wb.temp, s.wb.tint) = (WbMode::Custom, temp, info.as_shot_tint);
+        lightcraft_pipeline::local::white_balance(&mut img, &info, &s);
+        (mean_rgb(&img), info)
+    };
+    let off = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f32::max);
+    let as_shot = balanced(&plain, 6500.0).1.as_shot_temp;
+    let (low, high) = (as_shot * 0.6, as_shot * 1.6);
+    let (a, b) = (off(balanced(&plain, low).0, balanced(&tabled, low).0), off(balanced(&plain, high).0, balanced(&tabled, high).0));
+    assert!(a.max(b) > 0.02, "one of the two is blue, so the table turns it: {a} {b}");
+    assert!(a.min(b) < 1e-3, "the other is warm, so the table leaves it: {a} {b}");
+    // a DNG that brings the same table renders as with the imported profile
+    let mut raw = lightcraft_raw::decode(&dng).unwrap();
+    raw.color.color_matrix = tabled.color.color_matrix;
+    raw.color.illuminant = tabled.color.illuminant;
+    raw.color.profile = tabled.color.profile.clone();
+    let own = lightcraft_raw::write_dng(&raw, &Default::default()).unwrap();
+    let (_, own_info) = crate::files::load_bytes(&own, 64).unwrap();
+    assert!((own_info.as_shot_temp - balanced(&tabled, low).1.as_shot_temp).abs() < 1.0);
+    for temp in [low, as_shot, high] {
+        let mut grey = lightcraft_raster::Rgb32f::filled(8, 8, [0.2; 3]);
+        let mut s = DevelopSettings::default();
+        (s.wb.mode, s.wb.temp, s.wb.tint) = (WbMode::Custom, temp, own_info.as_shot_tint);
+        lightcraft_pipeline::local::white_balance(&mut grey, &own_info, &s);
+        let d = off(mean_rgb(&grey), balanced(&tabled, temp).0);
+        assert!(d < 1e-3, "{temp} K: {d}");
+    }
+    // the GPU leaves the stage with the tables to the CPU
+    let (with, without) = (balanced(&tabled, low).1, balanced(&plain, low).1);
+    let s = DevelopSettings::default();
+    assert!(lightcraft_pipeline::lin_needs_cpu_stage(&with, &s) && !lightcraft_pipeline::lin_needs_cpu_stage(&without, &s));
+}

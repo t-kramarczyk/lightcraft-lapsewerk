@@ -65,7 +65,8 @@ fn measure<T>(
     let source = crate::bridge::to_craft_wb_source(info);
     let matrix = crate::colorops::scene_colour_matrix(&s);
     let wb = crate::local::wb_matrix_for(info, &s);
-    if matrix.is_none() && wb.is_none() {
+    let tables = crate::local::late_tables(info, &s);
+    if matrix.is_none() && wb.is_none() && tables.is_none() {
         return run(&crate::bridge::to_craft_rgb32f(src), &source, &settings);
     }
 
@@ -79,6 +80,7 @@ fn measure<T>(
             Some(m) => crate::colorops::calibrate(p, Some(m), 0.0),
             None => p.map(|v| v.max(0.0)),
         };
+        let balanced = tables.as_ref().map_or(balanced, |t| t.apply(balanced).map(|v| v.max(0.0)));
         crate::colorops::calibrate(balanced.map(|v| v * gain), matrix.as_ref(), 0.0)
     });
     if kind == Measurement::Bw {

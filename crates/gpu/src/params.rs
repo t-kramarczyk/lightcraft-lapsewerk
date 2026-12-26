@@ -145,6 +145,8 @@ const FIELDS: &[(&str, usize)] = &[
     // scale and power
     ("SOFT_GAMUT", 1),
     ("SOFT_GAMUT_K", 3),
+    // Lapsewerk patch: `finish::deep_shadows`: global Shadows times its stops (0: off)
+    ("DEEP_SH", 1),
     ("MONOTONE_CHROMA", 1),
     // `finish::ChromaBound`: working → linear sRGB, and the slopes the fit needs
     ("CHROMA_REF_M", 9),
@@ -444,6 +446,7 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
     p.f("AIR_PRE", fp.air_pre);
     p.f("HL", fp.hl);
     p.f("SH", fp.sh);
+    p.f("DEEP_SH", fp.sh.max(0.0) * fp.deep_shadows.max(0.0));
     p.f("CLAR", fp.clar);
     p.f("TEX", fp.tex);
     p.f("DEHAZE", fp.dehaze);

@@ -1135,6 +1135,7 @@ impl Finish {
         // soft proofing as the CPU's `finish` sets it up (an output-device table never gets here: see `render`)
         fp.proof = req.proof.map(|pr| pr.params(req.space));
         fp.soft_gamut = req.soft_gamut;
+        fp.deep_shadows = req.deep_shadows;
         // a float render is `finish_deep`: its samples are the output space's, whatever the display
         let deep = req.depth != lightcraft_pipeline::OutputDepth::U8;
         if let Some(d) = req.display.as_ref().filter(|_| !deep) {
