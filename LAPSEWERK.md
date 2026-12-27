@@ -1,7 +1,7 @@
 # LightCraft for Lapsewerk
 
 Snapshot of [storytold/lightcraft](https://github.com/storytold/lightcraft) at
-`db37923ad` (2026-12-21; before that `fdcfc4e5a` of 2026-11-22; first snapshot `5194cc20dea06d725079ac162c6912fc1f0d3a78`) (MIT OR Apache-2.0, licences and NOTICE unchanged; upstream `.github/workflows` left out), with additive
+`b96ad15ef` (2026-12-27; before that `db37923ad` of 2026-12-21, `fdcfc4e5a` of 2026-11-22; first snapshot `5194cc20dea06d725079ac162c6912fc1f0d3a78`) (MIT OR Apache-2.0, licences and NOTICE unchanged; upstream `.github/workflows` left out), with additive
 patches used by Lapsewerk. Upstream behaviour is unchanged except where a patch below says so (the a6400's matrices for
 the a6100, a6600 and ZV-E10, and the minifying prefilter: the area box `Downscale::Area` as the default).
 
@@ -145,6 +145,30 @@ Tests (release profile): `lightcraft-raw` 130 unit + all integration tests passe
 corpus raws (`LIGHTCRAFT_CORPUS`): Sony A7 IV (5 frames), a6400 (5) and A6700 night sky (10): 2 checked
 pixel-identical each, every frame fitted and shared.
 
+## Update 2026-12-27 – onto upstream `b96ad15ef` (branch `update-2026-12b`, used by Lapsewerk from 0.4.5)
+
+1909 commits, process versions up to V37. Merged with every patch below kept, except:
+
+- *A mask's point colours reported*: dropped, upstream reports them itself.
+
+What the merge had to repair, because it compiled and was still wrong:
+
+- upstream's new block-wise SDR path (`finish::finish_sdr_rows`, `global_tone_deltas`) knew neither `deep_shadows` nor
+  `soft_gamut`: both are applied there too;
+- upstream folds the matrix fitted to the camera JPEG into the camera transform and returns a look without it. A look shared by a
+  sequence would have lost its colour matrix: `camera_preview::sequence_look` keeps it on the look (`files::camera_look_of`);
+- upstream counts a reported setting as an edit of the packet; an unusable white balance is none (`crs::NO_USABLE_VALUE`).
+
+Read, not rendered: `ImportDefaults::camera_detail` (sharpening and noise reduction from the camera, #6397) is off by default, so nothing
+changes for Lapsewerk. Of the new processes V30 (gentler Dehaze) and V31 (even Blacks steps on raws) would reach a `crs:` keyframe; V37 needs a
+mask with Moiré or positive Noise.
+
+Measured with Lapsewerk 0.4.5 on 16 series (180 pictures) and eleven films: with the process kept at V28 fifteen series are the same up to
+rounding, one changes (ΔE 9.5 → 9.6) because upstream now refuses a strongly cancelling JPEG colour fit (#6584), which Lapsewerk's measuring
+renders use; flicker unchanged; 4K films take 0.66 instead of 1.38 s a frame and 2.5–2.8 instead of 3.7–3.8 GB. V30 and V31 each took one series past
+the allowed 0.3 ΔE, so Lapsewerk keeps V28 for `crs:` keyframes (its `docs/lightcraft.md`). The white balance of downsized (M/S) ILCE-7M4
+raws (#4078) is not measured: no such file at hand.
+
 ## Patch – a given tonal range for Highlights (process V18)
 
 Process V18 makes Highlights act relative to each frame's own tonal range (`docs/hs-range.md`). In a time-lapse with
@@ -267,14 +291,6 @@ Lapsewerk set it to 2 stops at first (now 1.6, see the note below) for sequences
 series: the forest's gap −2.7 → −0.5 stops (ΔE by night 6.4 → 3.9, at dawn 8.8 → 4.4, by day 20.6 → 13.3), the
 other series within 0.02 ΔE of before. Tests `finish::tests::deep_shadows_reach_deep_tones_only`, GPU
 `equivalence::deep_shadows_match`.
-
-## Patch – a mask's point colours reported, not silently dropped
-
-`crs_masks::unmapped_local`: a correction's `crs:LocalPointColors` (sampled colours with their shifts and ranges, a
-list rather than a number) was neither carried over nor reported, because only numeric `Local*` fields were looked at.
-Masks here have no point colours, so a used slot (any number but the empty marker −1) is now reported as
-`LocalPointColors` with the other unmapped local sliders; an empty slot is not. Rendering is unchanged. Test in
-`crs_masks::tests::a_landscape_masks_sky_category_is_the_sky_others_stay_unsupported`.
 
 ## Patch – Auto white balance with its Kelvin
 
